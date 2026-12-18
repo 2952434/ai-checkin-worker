@@ -1,7 +1,7 @@
 /**
  * AI IDE 云端多账号自动签到 · Cloudflare Worker 单文件部署产物
  * 支持：Trae + WorkBuddy（国内版 / AI 国际版 + 成长中心全套）+ Qoder（国内版 / 国际版）
- * 通知：Telegram + QQ 官方机器人
+ * 通知：Telegram + 通用 Webhook
  * 特性：针对 Cloudflare Workers 免费版 50 次 subrequest 限制设计的预算控制与分批轮转
  *
  * 由 scripts/build.mjs 自动生成，请勿直接手工修改本文件（修改 src/ 后运行 npm run build）
@@ -3736,9 +3736,10 @@ async function handleRoute(subpath, request, env, { budget = null, fetchImpl } =
 // ---- src/notify/index.js ----
 __defs["src/notify/index.js"] = (__exports, __req) => {
 /**
- * 双渠道通知模块：Telegram + QQ 官方机器人
+ * 双渠道通知模块：Telegram + 通用 Webhook
  *
  * - 配置加密保存在 KV（notify:config，兼容原版 HKDF info notify/v1/config）
+ * - Webhook 支持自动识别主流机器人（企业微信 / 钉钉 / 飞书 / Discord / Bark）及通用 JSON、自定义请求头
  * - 支持轮询空跑静默（quietIdle）：每 2 小时轮询若全部账号无新动态且无失败，静默跳过避免刷屏
  * - 所有推送请求计入 SubrequestBudget（使用 forNotify 预留配额）
  */
@@ -3756,13 +3757,12 @@ function envDefaults(env) {
   if (s('TG_BOT_TOKEN') || s('TG_CHAT_ID')) {
     cfg.telegram = { enabled: true, token: s('TG_BOT_TOKEN'), chatId: s('TG_CHAT_ID') };
   }
-  if (s('QQ_APP_ID') || s('QQ_OPENID')) {
-    cfg.qq = {
+  if (s('WEBHOOK_URL')) {
+    cfg.webhook = {
       enabled: true,
-      appId: s('QQ_APP_ID'),
-      secret: s('QQ_APP_SECRET'),
-      openid: s('QQ_OPENID'),
-      sandbox: /^(1|true|yes)$/i.test(s('QQ_SANDBOX')),
+      url: s('WEBHOOK_URL'),
+      preset: s('WEBHOOK_PRESET') || 'auto',
+      headers: s('WEBHOOK_HEADERS') || '',
     };
   }
   return cfg;
@@ -3792,13 +3792,12 @@ async function notifyChannels(env) {
     ch.telegram = { token: str(t.token), chatId: str(t.chatId) };
   }
 
-  const q = cfg.qq || {};
-  if (q.enabled !== false && str(q.appId) && str(q.secret) && str(q.openid)) {
-    ch.qq = {
-      appId: str(q.appId),
-      secret: str(q.secret),
-      openid: str(q.openid),
-      sandbox: !!q.sandbox,
+  const w = cfg.webhook || {};
+  if (w.enabled !== false && str(w.url)) {
+    ch.webhook = {
+      url: str(w.url),
+      preset: str(w.preset) || 'auto',
+      headers: str(w.headers),
     };
   }
 
@@ -3808,7 +3807,7 @@ async function notifyChannels(env) {
 async function notifyConfigForUi(env) {
   const cfg = await loadNotifyConfig(env);
   const t = cfg.telegram || {};
-  const q = cfg.qq || {};
+  const w = cfg.webhook || {};
   return {
     quietIdle: cfg.quietIdle !== false,
     telegram: {
@@ -3817,13 +3816,12 @@ async function notifyConfigForUi(env) {
       chatId: t.chatId || '',
       tokenSet: !!t.token,
     },
-    qq: {
-      enabled: q.enabled !== false,
-      appId: q.appId || '',
-      secret: q.secret || '',
-      secretSet: !!q.secret,
-      openid: q.openid || '',
-      sandbox: !!q.sandbox,
+    webhook: {
+      enabled: w.enabled !== false,
+      url: w.url || '',
+      preset: w.preset || 'auto',
+      headers: w.headers || '',
+      urlSet: !!w.url,
     },
     fromEnv: !(await kvNamespace(env, 'notify:').get(NOTIFY_KEY)),
   };
@@ -3845,44 +3843,127 @@ async function sendTelegram(cfg, text, ctx) {
   }
 }
 
-/* ---- QQ 官方机器人 ---- */
+/* ---- 通用 Webhook ---- */
 
-let qqTokenCache = null;
-
-async function qqAccessToken(cfg, ctx) {
-  if (qqTokenCache && qqTokenCache.appId === cfg.appId && qqTokenCache.exp > Date.now()) {
-    return qqTokenCache.token;
+function detectWebhookPreset(url, preset = 'auto') {
+  const p = String(preset || 'auto').trim().toLowerCase();
+  if (p && p !== 'auto') return p;
+  let host = '';
+  let pathname = '';
+  try {
+    const u = new URL(url);
+    host = u.hostname.toLowerCase();
+    pathname = u.pathname.toLowerCase();
+  } catch {
+    return 'generic';
   }
-  const r = await trackedFetch('https://bots.qq.com/app/getAppAccessToken', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', accept: 'application/json' },
-    body: { appId: cfg.appId, clientSecret: cfg.secret },
-    timeout: NOTIFY_TIMEOUT,
-    forNotify: true,
-    ...ctx,
-  });
-  const token = r.json?.access_token || r.json?.accessToken;
-  if (r.status >= 400 || !token) {
-    throw new Error(`QQ 换 access_token 失败 HTTP ${r.status}：${r.text.slice(0, 140)}`);
-  }
-  const ttl = Number(r.json?.expires_in || r.json?.expiresIn || 7200);
-  qqTokenCache = { appId: cfg.appId, token, exp: Date.now() + Math.max(60, ttl - 120) * 1000 };
-  return token;
+  if (host.includes('qyapi.weixin.qq.com')) return 'wecom';
+  if (host.includes('oapi.dingtalk.com')) return 'dingtalk';
+  if (host.includes('open.feishu.cn') || host.includes('open.larksuite.com')) return 'feishu';
+  if ((host.includes('discord.com') || host.includes('discordapp.com')) && pathname.includes('/webhooks/')) return 'discord';
+  if (host === 'api.day.app') return 'bark';
+  return 'generic';
 }
 
-async function sendQQ(cfg, text, ctx) {
-  const token = await qqAccessToken(cfg, ctx);
-  const base = cfg.sandbox ? 'https://sandbox.api.sgroup.qq.com' : 'https://api.sgroup.qq.com';
-  const r = await trackedFetch(`${base}/v2/users/${encodeURIComponent(cfg.openid)}/messages`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', authorization: 'QQBot ' + token },
-    body: { content: text, msg_type: 0 },
-    timeout: NOTIFY_TIMEOUT,
-    forNotify: true,
-    ...ctx,
-  });
+function buildWebhookPayload(preset, title, text, result) {
+  switch (preset) {
+    case 'wecom':
+    case 'dingtalk':
+      return { msgtype: 'text', text: { content: text } };
+    case 'feishu':
+      return { msg_type: 'text', content: { text } };
+    case 'discord':
+      return { content: text.slice(0, 2000) };
+    case 'bark':
+      return { title, body: text };
+    default:
+      return {
+        title,
+        text,
+        content: text,
+        body: text,
+        at: result?.at || '',
+        mode: result?.mode || '',
+        result,
+      };
+  }
+}
+
+function parseCustomHeaders(raw) {
+  const text = String(raw || '').trim();
+  if (!text) return {};
+  if (text.startsWith('{')) {
+    try {
+      const obj = JSON.parse(text);
+      if (obj && typeof obj === 'object' && !Array.isArray(obj)) {
+        const out = {};
+        for (const [k, v] of Object.entries(obj)) {
+          const name = String(k).trim();
+          if (name && v != null) out[name] = String(v);
+        }
+        return out;
+      }
+    } catch {
+      throw new Error('Webhook 自定义请求头 JSON 格式无效');
+    }
+  }
+  const out = {};
+  for (const line of text.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    const idx = trimmed.indexOf(':');
+    if (idx <= 0) throw new Error(`Webhook 请求头格式无效（应为 Key: Value）：${trimmed.slice(0, 40)}`);
+    const k = trimmed.slice(0, idx).trim();
+    const v = trimmed.slice(idx + 1).trim();
+    if (k) out[k] = v;
+  }
+  return out;
+}
+
+async function sendWebhook(cfg, title, text, result, ctx) {
+  let u;
+  try {
+    u = new URL(cfg.url);
+  } catch {
+    throw new Error('Webhook URL 格式无效');
+  }
+  if (u.protocol !== 'https:' && u.protocol !== 'http:') {
+    throw new Error('Webhook URL 必须以 http:// 或 https:// 开头');
+  }
+
+  const preset = detectWebhookPreset(cfg.url, cfg.preset);
+  const payload = buildWebhookPayload(preset, title, text, result);
+  const extraHeaders = parseCustomHeaders(cfg.headers);
+
+  let r;
+  try {
+    r = await trackedFetch(cfg.url, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json; charset=utf-8',
+        accept: 'application/json, text/plain, */*',
+        ...extraHeaders,
+      },
+      body: payload,
+      timeout: NOTIFY_TIMEOUT,
+      forNotify: true,
+      ...ctx,
+    });
+  } catch (e) {
+    throw new Error(`Webhook 请求失败（${u.host}）：${e.message || '网络异常'}`);
+  }
+
   if (r.status >= 400) {
-    throw new Error(`QQ 发送失败 HTTP ${r.status}：${r.json?.message || r.text.slice(0, 140)}`);
+    throw new Error(`Webhook 返回 HTTP ${r.status}（${u.host}）`);
+  }
+  // 兼容企业微信/钉钉/飞书业务错误码（HTTP 200 但 errcode / StatusCode 非 0）
+  if (r.json && typeof r.json === 'object') {
+    if (typeof r.json.errcode === 'number' && r.json.errcode !== 0) {
+      throw new Error(`Webhook 业务错误 errcode=${r.json.errcode} ${r.json.errmsg || ''}`.trim());
+    }
+    if (typeof r.json.StatusCode === 'number' && r.json.StatusCode !== 0) {
+      throw new Error(`Webhook 业务错误 StatusCode=${r.json.StatusCode} ${r.json.StatusMessage || ''}`.trim());
+    }
   }
 }
 
@@ -3977,14 +4058,15 @@ async function notifyRun(env, result, { forceSend = false, budget = null, fetchI
   }
 
   const text = formatReport(result);
+  const title = 'AI IDE 每日签到与成长中心汇报';
   const ctx = { budget, fetchImpl };
   const jobs = [];
 
   if (ch.telegram) {
     jobs.push(sendTelegram(ch.telegram, text, ctx).then(() => null, (e) => 'Telegram：' + (e.message || e)));
   }
-  if (ch.qq) {
-    jobs.push(sendQQ(ch.qq, text, ctx).then(() => null, (e) => 'QQ：' + (e.message || e)));
+  if (ch.webhook) {
+    jobs.push(sendWebhook(ch.webhook, title, text, result, ctx).then(() => null, (e) => 'Webhook：' + (e.message || e)));
   }
 
   const errors = (await Promise.all(jobs)).filter(Boolean);
@@ -3995,97 +4077,13 @@ async function notifyRun(env, result, { forceSend = false, budget = null, fetchI
   __exports.saveNotifyConfig = saveNotifyConfig;
   __exports.notifyChannels = notifyChannels;
   __exports.notifyConfigForUi = notifyConfigForUi;
+  __exports.detectWebhookPreset = detectWebhookPreset;
+  __exports.buildWebhookPayload = buildWebhookPayload;
+  __exports.parseCustomHeaders = parseCustomHeaders;
+  __exports.sendWebhook = sendWebhook;
   __exports.isQuietRun = isQuietRun;
   __exports.formatReport = formatReport;
   __exports.notifyRun = notifyRun;
-};
-
-// ---- src/notify/qq-helper.js ----
-__defs["src/notify/qq-helper.js"] = (__exports, __req) => {
-/**
- * 本机抓 QQ 官方机器人 user_openid 的辅助脚本（由 /qq/openid-helper.mjs 下发）
- */
-const QQ_OPENID_HELPER = `#!/usr/bin/env node
-/**
- * 获取 QQ 官方机器人给你的 user_openid（无需域名、无需备案，仅需 Node 18+）
- * 用法：node openid-helper.mjs <AppID> <AppSecret>
- */
-const [appId, secret] = process.argv.slice(2);
-if (!appId || !secret) {
-  console.error('用法: node openid-helper.mjs <AppID> <AppSecret>');
-  process.exit(1);
-}
-const TOKEN_URL = 'https://bots.qq.com/app/getAppAccessToken';
-const API = 'https://api.sgroup.qq.com';
-const INTENTS_GROUP_AND_C2C = 1 << 25;
-
-async function main() {
-  console.log('1/3 换取 access_token…');
-  const tr = await fetch(TOKEN_URL, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ appId, clientSecret: secret }),
-  });
-  const tj = await tr.json().catch(() => ({}));
-  if (!tj.access_token) {
-    console.error('✗ 换取 token 失败：' + JSON.stringify(tj));
-    process.exit(1);
-  }
-  console.log('2/3 获取 WebSocket 网关…');
-  const gr = await fetch(API + '/gateway', {
-    headers: { authorization: 'QQBot ' + tj.access_token },
-  });
-  const gj = await gr.json().catch(() => ({}));
-  if (!gj.url) {
-    console.error('✗ 获取网关失败：' + JSON.stringify(gj));
-    process.exit(1);
-  }
-  console.log('3/3 已连接，请在 60 秒内用手机 QQ 给机器人发一条私聊消息…\\n');
-  const ws = new WebSocket(gj.url);
-  let seq = null;
-  let heartbeat = null;
-  const timer = setTimeout(() => {
-    console.error('✗ 超时：60 秒内没收到消息。请确认机器人已开通私聊事件权限。');
-    cleanup(1);
-  }, 60000);
-  function cleanup(code) {
-    clearTimeout(timer);
-    if (heartbeat) clearInterval(heartbeat);
-    try { ws.close(); } catch (e) {}
-    setTimeout(() => process.exit(code), 80);
-  }
-  ws.onmessage = (ev) => {
-    let p;
-    try { p = JSON.parse(ev.data); } catch { return; }
-    if (p.s) seq = p.s;
-    if (p.op === 10) {
-      ws.send(JSON.stringify({
-        op: 2,
-        d: {
-          token: 'QQBot ' + tj.access_token,
-          intents: INTENTS_GROUP_AND_C2C,
-          shard: [0, 1],
-          properties: { $os: 'linux', $browser: 'node', $device: 'node' },
-        },
-      }));
-      heartbeat = setInterval(() => { try { ws.send(JSON.stringify({ op: 1, d: seq })); } catch {} }, 40000);
-      return;
-    }
-    if (p.op === 9) { console.error('✗ 鉴权失败：请确认开通了私聊消息事件。'); cleanup(1); return; }
-    if (p.op !== 0 || !p.t) return;
-    const d = p.d || {};
-    const author = d.author || {};
-    const oid = author.user_openid || author.member_openid || d.user_openid || '';
-    if (oid) {
-      console.log('\\n✅ 拿到了 OpenID：\\n\\n   ' + oid + '\\n');
-      cleanup(0);
-    }
-  };
-}
-main().catch((e) => { console.error('✗ ' + (e?.message || e)); process.exit(1); });
-`;
-
-  __exports.QQ_OPENID_HELPER = QQ_OPENID_HELPER;
 };
 
 // ---- src/ui/page.js ----
@@ -4375,24 +4373,35 @@ summary{cursor:pointer;font-size:12.5px;color:var(--dim);font-weight:600;user-se
 
     <div class="sec">
       <div class="sec-hd">
+        <span>Webhook 通知</span>
+        <label class="chk"><input type="checkbox" id="nvWhOn"> 启用</label>
+      </div>
+      <div class="field"><label>Webhook URL</label><input id="nvWhUrl" placeholder="https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=..."></div>
+      <div class="field">
+        <label>消息格式</label>
+        <select id="nvWhPreset">
+          <option value="auto">自动识别（企业微信 / 钉钉 / 飞书 / Discord / Bark / 通用 JSON）</option>
+          <option value="wecom">企业微信机器人</option>
+          <option value="dingtalk">钉钉机器人</option>
+          <option value="feishu">飞书 / Lark 机器人</option>
+          <option value="discord">Discord Webhook</option>
+          <option value="bark">Bark 推送</option>
+          <option value="generic">通用 JSON（含 title / text / content / result）</option>
+        </select>
+      </div>
+      <div class="field">
+        <label>自定义请求头（可选，每行 Key: Value 或 JSON）</label>
+        <textarea id="nvWhHeaders" placeholder="Authorization: Bearer your-token"></textarea>
+      </div>
+    </div>
+
+    <div class="sec">
+      <div class="sec-hd">
         <span>Telegram Bot</span>
         <label class="chk"><input type="checkbox" id="nvTgOn"> 启用</label>
       </div>
       <div class="field"><label>Bot Token</label><input id="nvTgToken" placeholder="123456:ABC-DEF..."></div>
       <div class="field"><label>Chat ID</label><input id="nvTgChat" placeholder="123456789"></div>
-    </div>
-
-    <div class="sec">
-      <div class="sec-hd">
-        <span>QQ 官方机器人</span>
-        <label class="chk"><input type="checkbox" id="nvQqOn"> 启用</label>
-      </div>
-      <div class="field"><label>AppID</label><input id="nvQqApp" placeholder="AppID"></div>
-      <div class="field"><label>AppSecret</label><input id="nvQqSec" placeholder="AppSecret"></div>
-      <div class="field"><label>OpenID（user_openid）</label><input id="nvQqOpen" placeholder="通过下方本机脚本获取"></div>
-      <div class="field"><label class="chk"><input type="checkbox" id="nvQqSand"> 沙箱环境</label></div>
-      <div class="hint" style="margin-top:8px">获取 OpenID 命令（macOS / Linux，Windows 把 curl 换 curl.exe）：</div>
-      <div class="code-line" id="qqCmd"></div>
     </div>
 
     <div class="btn-group" style="justify-content:flex-end;margin-top:14px">
@@ -4825,29 +4834,26 @@ summary{cursor:pointer;font-size:12.5px;color:var(--dim);font-weight:600;user-se
   function readNotifyForm(){
     return {
       quietIdle: $('#nvQuietIdle').checked,
-      telegram: { enabled: $('#nvTgOn').checked, token: $('#nvTgToken').value.trim(), chatId: $('#nvTgChat').value.trim() },
-      qq: {
-        enabled: $('#nvQqOn').checked,
-        appId: $('#nvQqApp').value.trim(),
-        secret: $('#nvQqSec').value.trim(),
-        openid: $('#nvQqOpen').value.trim(),
-        sandbox: $('#nvQqSand').checked,
+      webhook: {
+        enabled: $('#nvWhOn').checked,
+        url: $('#nvWhUrl').value.trim(),
+        preset: $('#nvWhPreset').value,
+        headers: $('#nvWhHeaders').value.trim(),
       },
+      telegram: { enabled: $('#nvTgOn').checked, token: $('#nvTgToken').value.trim(), chatId: $('#nvTgChat').value.trim() },
     };
   }
   $('#btnNotify').onclick = async () => {
     try {
       const c = await api('/api/notify');
       $('#nvQuietIdle').checked = c.quietIdle !== false;
+      $('#nvWhOn').checked = c.webhook?.enabled !== false;
+      $('#nvWhUrl').value = c.webhook?.url || '';
+      $('#nvWhPreset').value = c.webhook?.preset || 'auto';
+      $('#nvWhHeaders').value = c.webhook?.headers || '';
       $('#nvTgOn').checked = c.telegram?.enabled !== false;
       $('#nvTgToken').value = c.telegram?.token || '';
       $('#nvTgChat').value = c.telegram?.chatId || '';
-      $('#nvQqOn').checked = c.qq?.enabled !== false;
-      $('#nvQqApp').value = c.qq?.appId || '';
-      $('#nvQqSec').value = c.qq?.secret || '';
-      $('#nvQqOpen').value = c.qq?.openid || '';
-      $('#nvQqSand').checked = !!c.qq?.sandbox;
-      $('#qqCmd').textContent = 'curl -O ' + location.origin + '/qq/openid-helper.mjs && node openid-helper.mjs <AppID> <AppSecret>';
       $('#notifyModal').hidden = false;
     } catch (err) { toast(err.message); }
   };
@@ -4912,7 +4918,6 @@ const {
   notifyRun,
   saveNotifyConfig,
  } = __req("src/notify/index.js");
-const {  QQ_OPENID_HELPER  } = __req("src/notify/qq-helper.js");
 const {  PAGE  } = __req("src/ui/page.js");
 /**
  * 免费版多账号智能批处理调度：
@@ -5029,12 +5034,6 @@ async function handleFetch(request, env, ctx, { fetchImpl = globalThis.fetch } =
   try {
     if (path === '/' || path === '/index.html') return htmlResponse(PAGE);
 
-    if (path === '/qq/openid-helper.mjs' && method === 'GET') {
-      return new Response(QQ_OPENID_HELPER, {
-        headers: { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' },
-      });
-    }
-
     // Trae 根路径回调
     if (path === '/oauth/callback' && method === 'GET') {
       return Trae.handleOauthCallback(request, env);
@@ -5105,7 +5104,7 @@ async function handleFetch(request, env, ctx, { fetchImpl = globalThis.fetch } =
         return v || String(fallback?.[key] ?? '');
       };
       const tIn = body.telegram || {};
-      const qIn = body.qq || {};
+      const wIn = body.webhook || {};
       const cfg = {
         quietIdle: body.quietIdle !== false,
         telegram: {
@@ -5113,12 +5112,11 @@ async function handleFetch(request, env, ctx, { fetchImpl = globalThis.fetch } =
           token: pick(tIn, 'token', prev.telegram),
           chatId: String(tIn.chatId ?? '').trim(),
         },
-        qq: {
-          enabled: qIn.enabled !== false,
-          appId: String(qIn.appId ?? '').trim(),
-          secret: pick(qIn, 'secret', prev.qq),
-          openid: String(qIn.openid ?? '').trim(),
-          sandbox: !!qIn.sandbox,
+        webhook: {
+          enabled: wIn.enabled !== false,
+          url: String(wIn.url ?? '').trim(),
+          preset: String(wIn.preset ?? 'auto').trim() || 'auto',
+          headers: String(wIn.headers ?? '').trim(),
         },
       };
       await saveNotifyConfig(env, cfg);
@@ -5129,7 +5127,7 @@ async function handleFetch(request, env, ctx, { fetchImpl = globalThis.fetch } =
     if (path === '/api/notify/test' && method === 'POST') {
       const { channels } = await notifyChannels(env);
       if (!Object.keys(channels).length) {
-        return jsonResponse({ error: '请先至少配置一个通知渠道（Telegram / QQ）' }, 400);
+        return jsonResponse({ error: '请先至少配置一个通知渠道（Webhook / Telegram）' }, 400);
       }
       const demo = {
         at: bjDateTime(),

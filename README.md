@@ -25,8 +25,8 @@ Cloudflare 免费版单次请求/Cron 最多发出 **50 次外部 `fetch`**，�
 
 ### 双渠道结果通知（支持空跑静默防刷屏）
 
+- **通用 Webhook**：支持自动识别 **企业微信 / 钉钉 / 飞书 / Discord / Bark** 及通用 JSON 回调，并支持自定义请求头（如 `Authorization: Bearer ...`）
 - **Telegram Bot**
-- **QQ 官方机器人**（内置 `/qq/openid-helper.mjs` 一键抓取 OpenID）
 - 默认开启 **轮询空跑静默**：每 2 小时轮询若所有账号均无新签、无成长收益且无异常，自动跳过发送，不刷屏。
 
 ---
@@ -103,7 +103,7 @@ curl -X POST "https://你的域名/cron?mode=growth&platform=wb" -H "X-Cron-Secr
 | `WB_GROWTH_INTERVAL_HOURS` | `3` | WorkBuddy 同账号成长中心最小轮询间隔（小时） |
 | `WORKBUDDY_CAMPAIGN_CODES` | 空 | 逗号分隔的额外 WorkBuddy 活动码列表 |
 | `TG_BOT_TOKEN` / `TG_CHAT_ID` | 空 | Telegram 默认配置（也可在控制台配置） |
-| `QQ_APP_ID` / `QQ_APP_SECRET` / `QQ_OPENID` | 空 | QQ 官方机器人默认配置（也可在控制台配置） |
+| `WEBHOOK_URL` / `WEBHOOK_PRESET` / `WEBHOOK_HEADERS` | 空 | Webhook 默认配置（`preset` 支持 `auto` / `wecom` / `dingtalk` / `feishu` / `discord` / `bark` / `generic`，也可在控制台配置） |
 
 ---
 
@@ -122,8 +122,7 @@ curl -X POST "https://你的域名/cron?mode=growth&platform=wb" -H "X-Cron-Secr
 │   │   ├── workbuddy.js        # WorkBuddy 国内&AI版 / 签到 / 成长中心全套
 │   │   └── qoder.js            # Qoder 国内&国际版 / 设备授权 / UMID
 │   ├── notify/
-│   │   ├── index.js            # Telegram + QQ 双渠道推送
-│   │   └── qq-helper.js        # QQ OpenID 获取脚本
+│   │   └── index.js            # Telegram + 通用 Webhook 双渠道推送
 │   └── ui/
 │       └── page.js             # 自包含响应式 Web 控制台
 ├── scripts/build.mjs           # 零依赖单文件打包脚本

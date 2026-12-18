@@ -35,6 +35,8 @@ test('打包后的 dist/worker.js 完整导出 fetch 与 scheduled 且页面和�
   assert.equal(home.status, 200);
   const html = await home.text();
   assert.match(html, /云端多账号签到控制台/);
+  assert.match(html, /Webhook 通知/);
+  assert.doesNotMatch(html, /QQ 官方机器人/);
   assert.doesNotMatch(html, /Server酱/);
 
   const unauth = await handleFetch(new Request('https://example.workers.dev/api/ping'), env, {});

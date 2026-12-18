@@ -26,7 +26,6 @@ import {
   notifyRun,
   saveNotifyConfig,
 } from './notify/index.js';
-import { QQ_OPENID_HELPER } from './notify/qq-helper.js';
 import { PAGE } from './ui/page.js';
 
 /**
@@ -144,12 +143,6 @@ export async function handleFetch(request, env, ctx, { fetchImpl = globalThis.fe
   try {
     if (path === '/' || path === '/index.html') return htmlResponse(PAGE);
 
-    if (path === '/qq/openid-helper.mjs' && method === 'GET') {
-      return new Response(QQ_OPENID_HELPER, {
-        headers: { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' },
-      });
-    }
-
     // Trae 根路径回调
     if (path === '/oauth/callback' && method === 'GET') {
       return Trae.handleOauthCallback(request, env);
@@ -220,7 +213,7 @@ export async function handleFetch(request, env, ctx, { fetchImpl = globalThis.fe
         return v || String(fallback?.[key] ?? '');
       };
       const tIn = body.telegram || {};
-      const qIn = body.qq || {};
+      const wIn = body.webhook || {};
       const cfg = {
         quietIdle: body.quietIdle !== false,
         telegram: {
@@ -228,12 +221,11 @@ export async function handleFetch(request, env, ctx, { fetchImpl = globalThis.fe
           token: pick(tIn, 'token', prev.telegram),
           chatId: String(tIn.chatId ?? '').trim(),
         },
-        qq: {
-          enabled: qIn.enabled !== false,
-          appId: String(qIn.appId ?? '').trim(),
-          secret: pick(qIn, 'secret', prev.qq),
-          openid: String(qIn.openid ?? '').trim(),
-          sandbox: !!qIn.sandbox,
+        webhook: {
+          enabled: wIn.enabled !== false,
+          url: String(wIn.url ?? '').trim(),
+          preset: String(wIn.preset ?? 'auto').trim() || 'auto',
+          headers: String(wIn.headers ?? '').trim(),
         },
       };
       await saveNotifyConfig(env, cfg);
@@ -244,7 +236,7 @@ export async function handleFetch(request, env, ctx, { fetchImpl = globalThis.fe
     if (path === '/api/notify/test' && method === 'POST') {
       const { channels } = await notifyChannels(env);
       if (!Object.keys(channels).length) {
-        return jsonResponse({ error: '请先至少配置一个通知渠道（Telegram / QQ）' }, 400);
+        return jsonResponse({ error: '请先至少配置一个通知渠道（Webhook / Telegram）' }, 400);
       }
       const demo = {
         at: bjDateTime(),

@@ -283,24 +283,35 @@ summary{cursor:pointer;font-size:12.5px;color:var(--dim);font-weight:600;user-se
 
     <div class="sec">
       <div class="sec-hd">
+        <span>Webhook 通知</span>
+        <label class="chk"><input type="checkbox" id="nvWhOn"> 启用</label>
+      </div>
+      <div class="field"><label>Webhook URL</label><input id="nvWhUrl" placeholder="https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=..."></div>
+      <div class="field">
+        <label>消息格式</label>
+        <select id="nvWhPreset">
+          <option value="auto">自动识别（企业微信 / 钉钉 / 飞书 / Discord / Bark / 通用 JSON）</option>
+          <option value="wecom">企业微信机器人</option>
+          <option value="dingtalk">钉钉机器人</option>
+          <option value="feishu">飞书 / Lark 机器人</option>
+          <option value="discord">Discord Webhook</option>
+          <option value="bark">Bark 推送</option>
+          <option value="generic">通用 JSON（含 title / text / content / result）</option>
+        </select>
+      </div>
+      <div class="field">
+        <label>自定义请求头（可选，每行 Key: Value 或 JSON）</label>
+        <textarea id="nvWhHeaders" placeholder="Authorization: Bearer your-token"></textarea>
+      </div>
+    </div>
+
+    <div class="sec">
+      <div class="sec-hd">
         <span>Telegram Bot</span>
         <label class="chk"><input type="checkbox" id="nvTgOn"> 启用</label>
       </div>
       <div class="field"><label>Bot Token</label><input id="nvTgToken" placeholder="123456:ABC-DEF..."></div>
       <div class="field"><label>Chat ID</label><input id="nvTgChat" placeholder="123456789"></div>
-    </div>
-
-    <div class="sec">
-      <div class="sec-hd">
-        <span>QQ 官方机器人</span>
-        <label class="chk"><input type="checkbox" id="nvQqOn"> 启用</label>
-      </div>
-      <div class="field"><label>AppID</label><input id="nvQqApp" placeholder="AppID"></div>
-      <div class="field"><label>AppSecret</label><input id="nvQqSec" placeholder="AppSecret"></div>
-      <div class="field"><label>OpenID（user_openid）</label><input id="nvQqOpen" placeholder="通过下方本机脚本获取"></div>
-      <div class="field"><label class="chk"><input type="checkbox" id="nvQqSand"> 沙箱环境</label></div>
-      <div class="hint" style="margin-top:8px">获取 OpenID 命令（macOS / Linux，Windows 把 curl 换 curl.exe）：</div>
-      <div class="code-line" id="qqCmd"></div>
     </div>
 
     <div class="btn-group" style="justify-content:flex-end;margin-top:14px">
@@ -733,29 +744,26 @@ summary{cursor:pointer;font-size:12.5px;color:var(--dim);font-weight:600;user-se
   function readNotifyForm(){
     return {
       quietIdle: $('#nvQuietIdle').checked,
-      telegram: { enabled: $('#nvTgOn').checked, token: $('#nvTgToken').value.trim(), chatId: $('#nvTgChat').value.trim() },
-      qq: {
-        enabled: $('#nvQqOn').checked,
-        appId: $('#nvQqApp').value.trim(),
-        secret: $('#nvQqSec').value.trim(),
-        openid: $('#nvQqOpen').value.trim(),
-        sandbox: $('#nvQqSand').checked,
+      webhook: {
+        enabled: $('#nvWhOn').checked,
+        url: $('#nvWhUrl').value.trim(),
+        preset: $('#nvWhPreset').value,
+        headers: $('#nvWhHeaders').value.trim(),
       },
+      telegram: { enabled: $('#nvTgOn').checked, token: $('#nvTgToken').value.trim(), chatId: $('#nvTgChat').value.trim() },
     };
   }
   $('#btnNotify').onclick = async () => {
     try {
       const c = await api('/api/notify');
       $('#nvQuietIdle').checked = c.quietIdle !== false;
+      $('#nvWhOn').checked = c.webhook?.enabled !== false;
+      $('#nvWhUrl').value = c.webhook?.url || '';
+      $('#nvWhPreset').value = c.webhook?.preset || 'auto';
+      $('#nvWhHeaders').value = c.webhook?.headers || '';
       $('#nvTgOn').checked = c.telegram?.enabled !== false;
       $('#nvTgToken').value = c.telegram?.token || '';
       $('#nvTgChat').value = c.telegram?.chatId || '';
-      $('#nvQqOn').checked = c.qq?.enabled !== false;
-      $('#nvQqApp').value = c.qq?.appId || '';
-      $('#nvQqSec').value = c.qq?.secret || '';
-      $('#nvQqOpen').value = c.qq?.openid || '';
-      $('#nvQqSand').checked = !!c.qq?.sandbox;
-      $('#qqCmd').textContent = 'curl -O ' + location.origin + '/qq/openid-helper.mjs && node openid-helper.mjs <AppID> <AppSecret>';
       $('#notifyModal').hidden = false;
     } catch (err) { toast(err.message); }
   };
