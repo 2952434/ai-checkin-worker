@@ -276,20 +276,9 @@ summary{cursor:pointer;font-size:12.5px;color:var(--dim);font-weight:600;user-se
       <h3>签到结果通知设置</h3>
       <button class="sm" id="btnNotifyClose">关闭</button>
     </div>
-    <div class="hint">配置加密存入 KV；三个渠道相互独立，留空即停用。</div>
+    <div class="hint">配置加密存入 KV；两个渠道相互独立，留空即停用。</div>
     <div class="field" style="margin-top:10px">
       <label class="chk"><input type="checkbox" id="nvQuietIdle" checked> 轮询空跑静默（每 2 小时轮询无新签/无成长奖励/无异常时不发消息，防止刷屏）</label>
-    </div>
-
-    <div class="sec">
-      <div class="sec-hd">
-        <span>Server酱（Turbo / Server酱³）</span>
-        <label class="chk"><input type="checkbox" id="nvScOn"> 启用</label>
-      </div>
-      <div class="field">
-        <label>SendKey（支持 SCT... 或 sctp&lt;uid&gt;t...）</label>
-        <input id="nvScKey" placeholder="SCTxxxx 或 sctp1234t...">
-      </div>
     </div>
 
     <div class="sec">
@@ -744,7 +733,6 @@ summary{cursor:pointer;font-size:12.5px;color:var(--dim);font-weight:600;user-se
   function readNotifyForm(){
     return {
       quietIdle: $('#nvQuietIdle').checked,
-      serverchan: { enabled: $('#nvScOn').checked, sendKey: $('#nvScKey').value.trim() },
       telegram: { enabled: $('#nvTgOn').checked, token: $('#nvTgToken').value.trim(), chatId: $('#nvTgChat').value.trim() },
       qq: {
         enabled: $('#nvQqOn').checked,
@@ -759,8 +747,6 @@ summary{cursor:pointer;font-size:12.5px;color:var(--dim);font-weight:600;user-se
     try {
       const c = await api('/api/notify');
       $('#nvQuietIdle').checked = c.quietIdle !== false;
-      $('#nvScOn').checked = c.serverchan?.enabled !== false;
-      $('#nvScKey').value = c.serverchan?.sendKey || '';
       $('#nvTgOn').checked = c.telegram?.enabled !== false;
       $('#nvTgToken').value = c.telegram?.token || '';
       $('#nvTgChat').value = c.telegram?.chatId || '';

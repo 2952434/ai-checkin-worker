@@ -3,7 +3,7 @@
  *
  * 融合：
  * - workbuddy-trae-checkin（Cloudflare Workers 云端底座 + Trae / WorkBuddy / Qoder）
- * - workbuddy-auto-signin（WorkBuddy 成长中心全套 + AI 国际版 + Qoder 国际版 + Server酱）
+ * - workbuddy-auto-signin（WorkBuddy 成长中心全套 + AI 国际版 + Qoder 国际版）
  * - 针对 Cloudflare Workers 免费版 50 次 subrequest 限制设计的预算控制与分批轮转调度
  */
 
@@ -221,7 +221,6 @@ export async function handleFetch(request, env, ctx, { fetchImpl = globalThis.fe
       };
       const tIn = body.telegram || {};
       const qIn = body.qq || {};
-      const scIn = body.serverchan || {};
       const cfg = {
         quietIdle: body.quietIdle !== false,
         telegram: {
@@ -236,10 +235,6 @@ export async function handleFetch(request, env, ctx, { fetchImpl = globalThis.fe
           openid: String(qIn.openid ?? '').trim(),
           sandbox: !!qIn.sandbox,
         },
-        serverchan: {
-          enabled: scIn.enabled !== false,
-          sendKey: pick(scIn, 'sendKey', prev.serverchan),
-        },
       };
       await saveNotifyConfig(env, cfg);
       const { channels } = await notifyChannels(env);
@@ -249,7 +244,7 @@ export async function handleFetch(request, env, ctx, { fetchImpl = globalThis.fe
     if (path === '/api/notify/test' && method === 'POST') {
       const { channels } = await notifyChannels(env);
       if (!Object.keys(channels).length) {
-        return jsonResponse({ error: '请先至少配置一个通知渠道（Server酱 / Telegram / QQ）' }, 400);
+        return jsonResponse({ error: '请先至少配置一个通知渠道（Telegram / QQ）' }, 400);
       }
       const demo = {
         at: bjDateTime(),

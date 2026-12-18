@@ -1,7 +1,7 @@
 /**
  * AI IDE 云端多账号自动签到 · Cloudflare Worker 单文件部署产物
  * 支持：Trae + WorkBuddy（国内版 / AI 国际版 + 成长中心全套）+ Qoder（国内版 / 国际版）
- * 通知：Telegram + QQ 官方机器人 + Server酱（Turbo / Server酱³）
+ * 通知：Telegram + QQ 官方机器人
  * 特性：针对 Cloudflare Workers 免费版 50 次 subrequest 限制设计的预算控制与分批轮转
  *
  * 由 scripts/build.mjs 自动生成，请勿直接手工修改本文件（修改 src/ 后运行 npm run build）
@@ -3736,7 +3736,7 @@ async function handleRoute(subpath, request, env, { budget = null, fetchImpl } =
 // ---- src/notify/index.js ----
 __defs["src/notify/index.js"] = (__exports, __req) => {
 /**
- * 三渠道通知模块：Telegram + QQ 官方机器人 + Server酱（Turbo / Server酱³）
+ * 双渠道通知模块：Telegram + QQ 官方机器人
  *
  * - 配置加密保存在 KV（notify:config，兼容原版 HKDF info notify/v1/config）
  * - 支持轮询空跑静默（quietIdle）：每 2 小时轮询若全部账号无新动态且无失败，静默跳过避免刷屏
@@ -3764,10 +3764,6 @@ function envDefaults(env) {
       openid: s('QQ_OPENID'),
       sandbox: /^(1|true|yes)$/i.test(s('QQ_SANDBOX')),
     };
-  }
-  const scKey = s('SERVERCHAN_SENDKEY') || s('WORKBUDDY_SERVERCHAN_SENDKEY');
-  if (scKey) {
-    cfg.serverchan = { enabled: true, sendKey: scKey };
   }
   return cfg;
 }
@@ -3806,11 +3802,6 @@ async function notifyChannels(env) {
     };
   }
 
-  const sc = cfg.serverchan || {};
-  if (sc.enabled !== false && str(sc.sendKey)) {
-    ch.serverchan = { sendKey: str(sc.sendKey) };
-  }
-
   return { channels: ch, quietIdle: cfg.quietIdle !== false };
 }
 
@@ -3818,7 +3809,6 @@ async function notifyConfigForUi(env) {
   const cfg = await loadNotifyConfig(env);
   const t = cfg.telegram || {};
   const q = cfg.qq || {};
-  const sc = cfg.serverchan || {};
   return {
     quietIdle: cfg.quietIdle !== false,
     telegram: {
@@ -3834,11 +3824,6 @@ async function notifyConfigForUi(env) {
       secretSet: !!q.secret,
       openid: q.openid || '',
       sandbox: !!q.sandbox,
-    },
-    serverchan: {
-      enabled: sc.enabled !== false,
-      sendKey: sc.sendKey || '',
-      keySet: !!sc.sendKey,
     },
     fromEnv: !(await kvNamespace(env, 'notify:').get(NOTIFY_KEY)),
   };
@@ -3898,47 +3883,6 @@ async function sendQQ(cfg, text, ctx) {
   });
   if (r.status >= 400) {
     throw new Error(`QQ 发送失败 HTTP ${r.status}：${r.json?.message || r.text.slice(0, 140)}`);
-  }
-}
-
-/* ---- Server酱（Turbo SCT... & Server酱³ sctp<uid>t...） ---- */
-
-function resolveServerChanUrl(sendKey) {
-  const key = String(sendKey || '').trim();
-  if (!key || key.length > 512 || /[\s\x00-\x1f\x7f]/.test(key)) {
-    throw new Error('Server酱 SendKey 格式无效，请检查配置');
-  }
-  const encoded = encodeURIComponent(key);
-  if (key.startsWith('sctp')) {
-    const m = /^sctp([0-9]{1,63})t.+/.exec(key);
-    if (!m) throw new Error('Server酱³ SendKey 格式无效（应形如 sctp<数字>t...）');
-    return `https://${m[1]}.push.ft07.com/send/${encoded}.send`;
-  }
-  if (key.startsWith('SCT') && key.length > 3) {
-    return `https://sctapi.ftqq.com/${encoded}.send`;
-  }
-  throw new Error('Server酱 SendKey 应以 SCT（Turbo）或 sctp（Server酱³）开头');
-}
-
-async function sendServerChan(cfg, title, text, ctx) {
-  const url = resolveServerChanUrl(cfg.sendKey);
-  // 错误信息严禁拼入 SendKey
-  let r;
-  try {
-    r = await trackedFetch(url, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json;charset=utf-8', accept: 'application/json' },
-      body: { title, desp: text },
-      timeout: NOTIFY_TIMEOUT,
-      forNotify: true,
-      ...ctx,
-    });
-  } catch (e) {
-    throw new Error('Server酱推送网络异常（请检查网络或配额）');
-  }
-  const code = r.json?.code;
-  if (r.status < 200 || r.status >= 300 || typeof code !== 'number' || code !== 0) {
-    throw new Error(`Server酱推送失败（HTTP ${r.status}，请检查额度与 SendKey）`);
   }
 }
 
@@ -4033,7 +3977,6 @@ async function notifyRun(env, result, { forceSend = false, budget = null, fetchI
   }
 
   const text = formatReport(result);
-  const title = 'AI IDE 每日签到与成长中心汇报';
   const ctx = { budget, fetchImpl };
   const jobs = [];
 
@@ -4042,9 +3985,6 @@ async function notifyRun(env, result, { forceSend = false, budget = null, fetchI
   }
   if (ch.qq) {
     jobs.push(sendQQ(ch.qq, text, ctx).then(() => null, (e) => 'QQ：' + (e.message || e)));
-  }
-  if (ch.serverchan) {
-    jobs.push(sendServerChan(ch.serverchan, title, text, ctx).then(() => null, (e) => 'Server酱：' + (e.message || e)));
   }
 
   const errors = (await Promise.all(jobs)).filter(Boolean);
@@ -4055,8 +3995,6 @@ async function notifyRun(env, result, { forceSend = false, budget = null, fetchI
   __exports.saveNotifyConfig = saveNotifyConfig;
   __exports.notifyChannels = notifyChannels;
   __exports.notifyConfigForUi = notifyConfigForUi;
-  __exports.resolveServerChanUrl = resolveServerChanUrl;
-  __exports.sendServerChan = sendServerChan;
   __exports.isQuietRun = isQuietRun;
   __exports.formatReport = formatReport;
   __exports.notifyRun = notifyRun;
@@ -4430,20 +4368,9 @@ summary{cursor:pointer;font-size:12.5px;color:var(--dim);font-weight:600;user-se
       <h3>签到结果通知设置</h3>
       <button class="sm" id="btnNotifyClose">关闭</button>
     </div>
-    <div class="hint">配置加密存入 KV；三个渠道相互独立，留空即停用。</div>
+    <div class="hint">配置加密存入 KV；两个渠道相互独立，留空即停用。</div>
     <div class="field" style="margin-top:10px">
       <label class="chk"><input type="checkbox" id="nvQuietIdle" checked> 轮询空跑静默（每 2 小时轮询无新签/无成长奖励/无异常时不发消息，防止刷屏）</label>
-    </div>
-
-    <div class="sec">
-      <div class="sec-hd">
-        <span>Server酱（Turbo / Server酱³）</span>
-        <label class="chk"><input type="checkbox" id="nvScOn"> 启用</label>
-      </div>
-      <div class="field">
-        <label>SendKey（支持 SCT... 或 sctp&lt;uid&gt;t...）</label>
-        <input id="nvScKey" placeholder="SCTxxxx 或 sctp1234t...">
-      </div>
     </div>
 
     <div class="sec">
@@ -4898,7 +4825,6 @@ summary{cursor:pointer;font-size:12.5px;color:var(--dim);font-weight:600;user-se
   function readNotifyForm(){
     return {
       quietIdle: $('#nvQuietIdle').checked,
-      serverchan: { enabled: $('#nvScOn').checked, sendKey: $('#nvScKey').value.trim() },
       telegram: { enabled: $('#nvTgOn').checked, token: $('#nvTgToken').value.trim(), chatId: $('#nvTgChat').value.trim() },
       qq: {
         enabled: $('#nvQqOn').checked,
@@ -4913,8 +4839,6 @@ summary{cursor:pointer;font-size:12.5px;color:var(--dim);font-weight:600;user-se
     try {
       const c = await api('/api/notify');
       $('#nvQuietIdle').checked = c.quietIdle !== false;
-      $('#nvScOn').checked = c.serverchan?.enabled !== false;
-      $('#nvScKey').value = c.serverchan?.sendKey || '';
       $('#nvTgOn').checked = c.telegram?.enabled !== false;
       $('#nvTgToken').value = c.telegram?.token || '';
       $('#nvTgChat').value = c.telegram?.chatId || '';
@@ -4965,7 +4889,7 @@ __defs["src/index.js"] = (__exports, __req) => {
  *
  * 融合：
  * - workbuddy-trae-checkin（Cloudflare Workers 云端底座 + Trae / WorkBuddy / Qoder）
- * - workbuddy-auto-signin（WorkBuddy 成长中心全套 + AI 国际版 + Qoder 国际版 + Server酱）
+ * - workbuddy-auto-signin（WorkBuddy 成长中心全套 + AI 国际版 + Qoder 国际版）
  * - 针对 Cloudflare Workers 免费版 50 次 subrequest 限制设计的预算控制与分批轮转调度
  */
 
@@ -5182,7 +5106,6 @@ async function handleFetch(request, env, ctx, { fetchImpl = globalThis.fetch } =
       };
       const tIn = body.telegram || {};
       const qIn = body.qq || {};
-      const scIn = body.serverchan || {};
       const cfg = {
         quietIdle: body.quietIdle !== false,
         telegram: {
@@ -5197,10 +5120,6 @@ async function handleFetch(request, env, ctx, { fetchImpl = globalThis.fetch } =
           openid: String(qIn.openid ?? '').trim(),
           sandbox: !!qIn.sandbox,
         },
-        serverchan: {
-          enabled: scIn.enabled !== false,
-          sendKey: pick(scIn, 'sendKey', prev.serverchan),
-        },
       };
       await saveNotifyConfig(env, cfg);
       const { channels } = await notifyChannels(env);
@@ -5210,7 +5129,7 @@ async function handleFetch(request, env, ctx, { fetchImpl = globalThis.fetch } =
     if (path === '/api/notify/test' && method === 'POST') {
       const { channels } = await notifyChannels(env);
       if (!Object.keys(channels).length) {
-        return jsonResponse({ error: '请先至少配置一个通知渠道（Server酱 / Telegram / QQ）' }, 400);
+        return jsonResponse({ error: '请先至少配置一个通知渠道（Telegram / QQ）' }, 400);
       }
       const demo = {
         at: bjDateTime(),

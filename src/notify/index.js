@@ -1,5 +1,5 @@
 /**
- * 三渠道通知模块：Telegram + QQ 官方机器人 + Server酱（Turbo / Server酱³）
+ * 双渠道通知模块：Telegram + QQ 官方机器人
  *
  * - 配置加密保存在 KV（notify:config，兼容原版 HKDF info notify/v1/config）
  * - 支持轮询空跑静默（quietIdle）：每 2 小时轮询若全部账号无新动态且无失败，静默跳过避免刷屏
@@ -28,10 +28,6 @@ function envDefaults(env) {
       openid: s('QQ_OPENID'),
       sandbox: /^(1|true|yes)$/i.test(s('QQ_SANDBOX')),
     };
-  }
-  const scKey = s('SERVERCHAN_SENDKEY') || s('WORKBUDDY_SERVERCHAN_SENDKEY');
-  if (scKey) {
-    cfg.serverchan = { enabled: true, sendKey: scKey };
   }
   return cfg;
 }
@@ -70,11 +66,6 @@ export async function notifyChannels(env) {
     };
   }
 
-  const sc = cfg.serverchan || {};
-  if (sc.enabled !== false && str(sc.sendKey)) {
-    ch.serverchan = { sendKey: str(sc.sendKey) };
-  }
-
   return { channels: ch, quietIdle: cfg.quietIdle !== false };
 }
 
@@ -82,7 +73,6 @@ export async function notifyConfigForUi(env) {
   const cfg = await loadNotifyConfig(env);
   const t = cfg.telegram || {};
   const q = cfg.qq || {};
-  const sc = cfg.serverchan || {};
   return {
     quietIdle: cfg.quietIdle !== false,
     telegram: {
@@ -98,11 +88,6 @@ export async function notifyConfigForUi(env) {
       secretSet: !!q.secret,
       openid: q.openid || '',
       sandbox: !!q.sandbox,
-    },
-    serverchan: {
-      enabled: sc.enabled !== false,
-      sendKey: sc.sendKey || '',
-      keySet: !!sc.sendKey,
     },
     fromEnv: !(await kvNamespace(env, 'notify:').get(NOTIFY_KEY)),
   };
@@ -162,47 +147,6 @@ async function sendQQ(cfg, text, ctx) {
   });
   if (r.status >= 400) {
     throw new Error(`QQ 发送失败 HTTP ${r.status}：${r.json?.message || r.text.slice(0, 140)}`);
-  }
-}
-
-/* ---- Server酱（Turbo SCT... & Server酱³ sctp<uid>t...） ---- */
-
-export function resolveServerChanUrl(sendKey) {
-  const key = String(sendKey || '').trim();
-  if (!key || key.length > 512 || /[\s\x00-\x1f\x7f]/.test(key)) {
-    throw new Error('Server酱 SendKey 格式无效，请检查配置');
-  }
-  const encoded = encodeURIComponent(key);
-  if (key.startsWith('sctp')) {
-    const m = /^sctp([0-9]{1,63})t.+/.exec(key);
-    if (!m) throw new Error('Server酱³ SendKey 格式无效（应形如 sctp<数字>t...）');
-    return `https://${m[1]}.push.ft07.com/send/${encoded}.send`;
-  }
-  if (key.startsWith('SCT') && key.length > 3) {
-    return `https://sctapi.ftqq.com/${encoded}.send`;
-  }
-  throw new Error('Server酱 SendKey 应以 SCT（Turbo）或 sctp（Server酱³）开头');
-}
-
-export async function sendServerChan(cfg, title, text, ctx) {
-  const url = resolveServerChanUrl(cfg.sendKey);
-  // 错误信息严禁拼入 SendKey
-  let r;
-  try {
-    r = await trackedFetch(url, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json;charset=utf-8', accept: 'application/json' },
-      body: { title, desp: text },
-      timeout: NOTIFY_TIMEOUT,
-      forNotify: true,
-      ...ctx,
-    });
-  } catch (e) {
-    throw new Error('Server酱推送网络异常（请检查网络或配额）');
-  }
-  const code = r.json?.code;
-  if (r.status < 200 || r.status >= 300 || typeof code !== 'number' || code !== 0) {
-    throw new Error(`Server酱推送失败（HTTP ${r.status}，请检查额度与 SendKey）`);
   }
 }
 
@@ -297,7 +241,6 @@ export async function notifyRun(env, result, { forceSend = false, budget = null,
   }
 
   const text = formatReport(result);
-  const title = 'AI IDE 每日签到与成长中心汇报';
   const ctx = { budget, fetchImpl };
   const jobs = [];
 
@@ -306,9 +249,6 @@ export async function notifyRun(env, result, { forceSend = false, budget = null,
   }
   if (ch.qq) {
     jobs.push(sendQQ(ch.qq, text, ctx).then(() => null, (e) => 'QQ：' + (e.message || e)));
-  }
-  if (ch.serverchan) {
-    jobs.push(sendServerChan(ch.serverchan, title, text, ctx).then(() => null, (e) => 'Server酱：' + (e.message || e)));
   }
 
   const errors = (await Promise.all(jobs)).filter(Boolean);

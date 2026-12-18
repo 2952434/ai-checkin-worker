@@ -93,7 +93,7 @@ visit(entryRel);
 const banner = `/**
  * AI IDE 云端多账号自动签到 · Cloudflare Worker 单文件部署产物
  * 支持：Trae + WorkBuddy（国内版 / AI 国际版 + 成长中心全套）+ Qoder（国内版 / 国际版）
- * 通知：Telegram + QQ 官方机器人 + Server酱（Turbo / Server酱³）
+ * 通知：Telegram + QQ 官方机器人
  * 特性：针对 Cloudflare Workers 免费版 50 次 subrequest 限制设计的预算控制与分批轮转
  *
  * 由 scripts/build.mjs 自动生成，请勿直接手工修改本文件（修改 src/ 后运行 npm run build）

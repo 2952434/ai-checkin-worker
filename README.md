@@ -4,7 +4,7 @@
 
 本项目融合了以下两个开源项目的核心能力：
 - 云端扫码托管、令牌自动续期、AES-256-GCM 加密 KV、Web 控制台与 Trae / Qoder 支持（基于 `workbuddy-trae-checkin`）
-- WorkBuddy 成长中心全套 11 步自动化、真实余额查询、AI 国际版、Qoder 国际版、429 回查与 Server酱推送（基于 `workbuddy-auto-signin`）
+- WorkBuddy 成长中心全套 11 步自动化、真实余额查询、AI 国际版、Qoder 国际版与 429 回查（基于 `workbuddy-auto-signin`）
 
 ---
 
@@ -23,9 +23,8 @@ Cloudflare 免费版单次请求/Cron 最多发出 **50 次外部 `fetch`**，�
 2. **公平轮转队列**：优先跑最久未运行的账号；每日主签到先快速扫完三平台基础签到（每账号 3–4 次请求），成长中心按 2 小时轮询分批推进。
 3. **控制台逐账号队列执行**：点击页面「全部签到」或「全部成长中心」时，由浏览器按账号逐个请求单账号 API，每个账号独享一次独立的 50 次 `fetch` 配额，实时展示进度。
 
-### 三渠道结果通知（支持空跑静默防刷屏）
+### 双渠道结果通知（支持空跑静默防刷屏）
 
-- **Server酱**：同时支持 Server酱 Turbo（`SCT...`）与 Server酱³（`sctp<uid>t...`）
 - **Telegram Bot**
 - **QQ 官方机器人**（内置 `/qq/openid-helper.mjs` 一键抓取 OpenID）
 - 默认开启 **轮询空跑静默**：每 2 小时轮询若所有账号均无新签、无成长收益且无异常，自动跳过发送，不刷屏。
@@ -66,7 +65,7 @@ Cloudflare 免费版单次请求/Cron 最多发出 **50 次外部 `fetch`**，�
 git clone <你的仓库地址>
 cd ai-checkin-worker
 
-# 2. 修改源码后打包并运行全部 19 项单元测试（需要 Node 18+，零第三方依赖）
+# 2. 修改源码后打包并运行全部单元测试（需要 Node 18+，零第三方依赖）
 npm run check
 
 # 3. 填写 wrangler.toml 中的 KV Namespace ID，设置 Secrets 后部署
@@ -103,7 +102,6 @@ curl -X POST "https://你的域名/cron?mode=growth&platform=wb" -H "X-Cron-Secr
 | `CF_SUBREQUEST_LIMIT` | `42` | 单次执行子请求软上限（免费版建议 42，付费版可设为 800） |
 | `WB_GROWTH_INTERVAL_HOURS` | `3` | WorkBuddy 同账号成长中心最小轮询间隔（小时） |
 | `WORKBUDDY_CAMPAIGN_CODES` | 空 | 逗号分隔的额外 WorkBuddy 活动码列表 |
-| `SERVERCHAN_SENDKEY` | 空 | Server酱默认 SendKey（也可在控制台弹窗中配置） |
 | `TG_BOT_TOKEN` / `TG_CHAT_ID` | 空 | Telegram 默认配置（也可在控制台配置） |
 | `QQ_APP_ID` / `QQ_APP_SECRET` / `QQ_OPENID` | 空 | QQ 官方机器人默认配置（也可在控制台配置） |
 
@@ -124,13 +122,13 @@ curl -X POST "https://你的域名/cron?mode=growth&platform=wb" -H "X-Cron-Secr
 │   │   ├── workbuddy.js        # WorkBuddy 国内&AI版 / 签到 / 成长中心全套
 │   │   └── qoder.js            # Qoder 国内&国际版 / 设备授权 / UMID
 │   ├── notify/
-│   │   ├── index.js            # Server酱 + Telegram + QQ 三渠道推送
+│   │   ├── index.js            # Telegram + QQ 双渠道推送
 │   │   └── qq-helper.js        # QQ OpenID 获取脚本
 │   └── ui/
 │       └── page.js             # 自包含响应式 Web 控制台
 ├── scripts/build.mjs           # 零依赖单文件打包脚本
 ├── dist/worker.js              # 单文件部署产物（直接粘进 Cloudflare 控制台）
-├── test/                       # Node 原生单元测试套件（19 tests）
+├── test/                       # Node 原生单元测试套件
 └── wrangler.toml               # Cloudflare Wrangler 部署配置
 ```
 

@@ -35,7 +35,7 @@ test('打包后的 dist/worker.js 完整导出 fetch 与 scheduled 且页面和�
   assert.equal(home.status, 200);
   const html = await home.text();
   assert.match(html, /云端多账号签到控制台/);
-  assert.match(html, /Server酱/);
+  assert.doesNotMatch(html, /Server酱/);
 
   const unauth = await handleFetch(new Request('https://example.workers.dev/api/ping'), env, {});
   assert.equal(unauth.status, 401);
@@ -49,13 +49,13 @@ test('打包后的 dist/worker.js 完整导出 fetch 与 scheduled 且页面和�
 });
 
 test('多账号免费版分批调度：5 个 WorkBuddy 账号严格不超 42 次子请求上限，分轮全部完成', async () => {
-  const env = makeEnv({ CF_SUBREQUEST_LIMIT: '30', SERVERCHAN_SENDKEY: 'SCT88888TEST' });
+  const env = makeEnv({ CF_SUBREQUEST_LIMIT: '30', TG_BOT_TOKEN: '111:AAA', TG_CHAT_ID: '999' });
   const adminHeaders = { 'X-Admin-Token': 'admin-secret', 'Content-Type': 'application/json' };
 
   const mockFetch = async (url) => {
     const u = new URL(url);
-    if (u.host === 'sctapi.ftqq.com') {
-      return new Response(JSON.stringify({ code: 0 }), { status: 200 });
+    if (u.host === 'api.telegram.org') {
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
     }
     if (u.pathname === '/v2/plugin/auth/token/refresh') {
       return new Response(JSON.stringify({ code: 0, data: { accessToken: 'at-new', refreshToken: 'rt-new', uid: 'u-1' } }), { status: 200 });

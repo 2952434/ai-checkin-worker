@@ -3,34 +3,7 @@ import assert from 'node:assert/strict';
 import {
   isQuietRun,
   notifyRun,
-  resolveServerChanUrl,
-  sendServerChan,
 } from '../src/notify/index.js';
-
-test('resolveServerChanUrl 同时支持 Server酱 Turbo (SCT...) 与 Server酱³ (sctp<uid>t...)', () => {
-  assert.equal(
-    resolveServerChanUrl('SCT123456abcdef'),
-    'https://sctapi.ftqq.com/SCT123456abcdef.send'
-  );
-  assert.equal(
-    resolveServerChanUrl('sctp9876tsecretKey'),
-    'https://9876.push.ft07.com/send/sctp9876tsecretKey.send'
-  );
-  assert.throws(() => resolveServerChanUrl('INVALID_KEY'), /SendKey/);
-  assert.throws(() => resolveServerChanUrl('sctpNOTNUMt123'), /SendKey/);
-});
-
-test('sendServerChan 出错时绝不泄露 SendKey', async () => {
-  const secretKey = 'SCT99999SUPERSECRET';
-  const mockFetch = async () => new Response('{"code":40001}', { status: 400 });
-  await assert.rejects(
-    () => sendServerChan({ sendKey: secretKey }, 'title', 'body', { fetchImpl: mockFetch }),
-    (err) => {
-      assert.ok(!err.message.includes(secretKey), '错误日志中不应包含 SendKey');
-      return true;
-    }
-  );
-});
 
 test('isQuietRun 正确识别轮询空跑与有收益/报错场景', () => {
   assert.equal(
@@ -55,19 +28,22 @@ test('isQuietRun 正确识别轮询空跑与有收益/报错场景', () => {
   );
 });
 
-test('notifyRun 在 quietIdle 模式下空跑静默，有收益时并发推送 Server酱与 Telegram', async () => {
+test('notifyRun 在 quietIdle 模式下空跑静默，有收益时并发推送 Telegram 与 QQ', async () => {
   const hits = [];
   const mockFetch = async (url) => {
     hits.push(url);
-    if (url.includes('sctapi.ftqq.com')) return new Response(JSON.stringify({ code: 0 }), { status: 200 });
     if (url.includes('api.telegram.org')) return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    if (url.includes('getAppAccessToken')) return new Response(JSON.stringify({ access_token: 'qq-at', expires_in: 7200 }), { status: 200 });
+    if (url.includes('api.sgroup.qq.com')) return new Response(JSON.stringify({ id: 'msg-1' }), { status: 200 });
     return new Response('{}', { status: 200 });
   };
   const env = {
     KV: { async get() { return null; }, async put() {}, async delete() {} },
-    SERVERCHAN_SENDKEY: 'SCT12345abc',
     TG_BOT_TOKEN: '111:AAA',
     TG_CHAT_ID: '999',
+    QQ_APP_ID: 'app-1',
+    QQ_APP_SECRET: 'sec-1',
+    QQ_OPENID: 'open-1',
   };
 
   const r1 = await notifyRun(
@@ -85,5 +61,6 @@ test('notifyRun 在 quietIdle 模式下空跑静默，有收益时并发推送 S
     { fetchImpl: mockFetch }
   );
   assert.equal(r2.ok, true);
-  assert.equal(hits.length, 2);
+  assert.deepEqual(r2.channels, ['telegram', 'qq']);
+  assert.equal(hits.length, 3); // TG sendMessage + QQ getAppAccessToken + QQ sendMessage
 });
