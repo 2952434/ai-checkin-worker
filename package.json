@@ -1,0 +1,16 @@
+{
+  "name": "ai-checkin-worker",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Trae + WorkBuddy (CN/AI + 成长中心) + Qoder (CN/国际版) 云端多账号自动签到 · Cloudflare Workers（免费版防超限设计）",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "node --test test/*.test.js",
+    "check": "npm run build && npm test"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "license": "MIT"
+}

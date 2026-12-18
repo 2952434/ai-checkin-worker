@@ -1,0 +1,29 @@
+name = "ai-checkin-worker"
+main = "dist/worker.js"
+compatibility_date = "2025-11-01"
+
+# 1. 创建 KV 命名空间：wrangler kv namespace create KV
+#    将得到的 id 填到下方
+[[kv_namespaces]]
+binding = "KV"
+id = "REPLACE_WITH_YOUR_KV_NAMESPACE_ID"
+
+# 2. Cloudflare 免费版推荐配置 2 条 Cron（注意：Cron 使用 UTC 时间，北京时间 = UTC + 8）
+#    - 10 0 * * *   -> 北京时间 08:10 每日主签到（覆盖 Trae / WorkBuddy / Qoder）
+#    - 15 */2 * * * -> 每 2 小时分批轮转：多账号补签 + WorkBuddy 成长中心全套（收旅行礼物/任务/补登/抽奖）
+[triggers]
+crons = ["10 0 * * *", "15 */2 * * *"]
+
+# 3. 可选非敏感变量（免费版单次子请求软上限默认 42，付费版可调大到 800）
+[vars]
+CF_SUBREQUEST_LIMIT = "42"
+WB_GROWTH_INTERVAL_HOURS = "3"
+
+# 4. 必需的 Secrets（请通过 `wrangler secret put <NAME>` 或 Cloudflare 控制台设置，切勿写进此文件）：
+#    - MASTER_KEY   (32 字节随机 base64，用于 AES-256-GCM 加密 KV 中的所有令牌)
+#    - ADMIN_TOKEN  (控制台登录密码)
+#    可选 Secrets：
+#    - CRON_SECRET  (外部调用 /cron 的独立口令，不设则回退 ADMIN_TOKEN)
+#    - TG_BOT_TOKEN / TG_CHAT_ID
+#    - QQ_APP_ID / QQ_APP_SECRET / QQ_OPENID / QQ_SANDBOX
+#    - SERVERCHAN_SENDKEY (Server酱 Turbo SCT... 或 Server酱³ sctp<uid>t...)
