@@ -278,12 +278,12 @@ export default {
 
   /**
    * Cloudflare Cron Trigger 入口：
-   * - UTC 0 点（北京时间 08:xx）主签到 cron：优先三平台基础签到 + 剩余预算跑成长中心
-   * - 其他轮询 cron（如 15 *\/2 * * *）：补签 + WorkBuddy 成长中心分批轮转
+   * - 每日固定时间主签到 cron（如 1 2 * * *，北京时间 10:01）：优先三平台基础签到 + 剩余预算跑成长中心
+   * - 周期轮询 cron（如 15 *\/2 * * *）：补签 + WorkBuddy 成长中心分批轮转
    */
   async scheduled(event, env, ctx) {
     const cronExpr = String(event?.cron || '');
-    const isDailyPrimary = /^\d+\s+0\s+\*\s+\*\s+\*$/.test(cronExpr.trim());
+    const isDailyPrimary = /^\d+\s+\d+\s+\*\s+\*\s+\*$/.test(cronExpr.trim());
     const mode = isDailyPrimary ? 'auto' : 'growth';
     ctx.waitUntil(
       runScheduled(env, {
